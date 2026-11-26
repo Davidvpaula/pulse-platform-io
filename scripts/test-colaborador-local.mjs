@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
@@ -18,7 +19,7 @@ const catalog=await ok(service.from('permissions_catalog').select('permission_ke
 const set=(key,efeito)=>ok(admin.rpc('colaborador_set_permissao',{_user_id:uid,_key:key,_efeito:efeito,_motivo:'Teste local automatizado'}));
 const start=new Date();start.setHours(0,0,0,0);const end=new Date(start);end.setDate(end.getDate()+1);
 const input={_inicio:start.toISOString(),_fim:end.toISOString(),_offset:0};
-const passed=[];let browser,page,ids=[],slots=[],taskId,specialty,patientIds=[],paymentId,refundIds=[],historyPayments=[];
+const passed=[];let browser,page,ids=[],slots=[],taskId,specialty,patientIds=[],paymentId,refundIds=[],historyPayments=[],chargeIds=[],conversationIds=[];
 const record=passed.push.bind(passed);passed.push=(message)=>{console.log(message);return record(message);};
 try {
   await ok(service.from('colaboradores').update({status_conta:'ativo',removido_em:null}).eq('user_id',uid));
@@ -231,11 +232,55 @@ try {
   assert.equal((await ok(admin.from('colaborador_tarefas').select('id').eq('id',taskId))).length,0);
   assert.ok((await staff.from('colaborador_tarefas').update({owner_id:fixtures.admin.id}).eq('id',taskId)).error);
   passed.push('Tarefas: criação e avanço persistem após recarga, isolamento por proprietário e transferência não autorizada negada');
+  const supervisionInput={_inicio:start.toISOString(),_fim:end.toISOString(),_pagina:0};
+  assert.ok((await staff.rpc('colaborador_supervisao',supervisionInput)).error);
+  assert.ok((await patient.rpc('colaborador_supervisao',supervisionInput)).error);
+  await set('supervisor.fila_geral','grant');
+  const beforeSupervision=await ok(staff.rpc('colaborador_supervisao',supervisionInput));
+  conversationIds=(await ok(service.from('conversations').insert([
+    {assigned_to:uid,status:'aberta',bot_active:false},
+    {assigned_to:uid,status:'fechada',closed_at:new Date().toISOString(),bot_active:false},
+    {assigned_to:null,status:'aberta',bot_active:false},
+  ]).select('id'))).map(row=>row.id);
+  const supervision=await ok(staff.rpc('colaborador_supervisao',supervisionInput));
+  assert.equal(supervision.pendentes,beforeSupervision.pendentes+1);
+  assert.equal(supervision.encerradas,beforeSupervision.encerradas+1);
+  assert.equal(supervision.sem_responsavel,beforeSupervision.sem_responsavel+1);
+  await page.goto('http://127.0.0.1:8082/app/colaborador/equipe');
+  await expect(page.getByRole('heading',{name:'Visão da supervisão',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Paginação da equipe'})).toBeVisible();
+  passed.push('Supervisão: permissão exigida e contadores refletem conversas atribuídas, encerradas e sem responsável');
+  const charge={_id:randomUUID(),_descricao:'Cobranca interna de teste',_valor_centavos:12500,_paciente_id:null,_vencimento:null,_observacao:null};
+  assert.ok((await staff.rpc('colaborador_registrar_cobranca',charge)).error);
+  await set('financeiro.cobrar','grant');chargeIds.push(charge._id);
+  const chargeResults=await Promise.all([staff.rpc('colaborador_registrar_cobranca',charge),staff.rpc('colaborador_registrar_cobranca',charge)]);
+  for(const result of chargeResults){assert.equal(result.error,null);assert.equal(result.data,charge._id);}
+  assert.equal((await ok(service.from('cobrancas_links').select('id').eq('id',charge._id))).length,1);
+  assert.ok((await staff.rpc('colaborador_registrar_cobranca',{...charge,_valor_centavos:-1})).error);
+  assert.ok((await staff.rpc('colaborador_registrar_cobranca',{...charge,_valor_centavos:999})).error);
+  assert.ok((await patient.rpc('colaborador_registrar_cobranca',{...charge,_id:randomUUID()})).error);
+  assert.ok((await staff.from('cobrancas_links').insert({descricao:'Bypass de teste',valor_centavos:10})).error);
+  await page.goto('http://127.0.0.1:8082/app/colaborador/financeiro');
+  await expect(page.getByRole('navigation',{name:'Paginação financeira'})).toBeVisible();
+  await page.getByRole('navigation',{name:'Paginação financeira'}).getByRole('button',{name:'Próxima',exact:true}).click();
+  await expect(page.getByRole('navigation',{name:'Paginação financeira'})).toContainText('Página 2');
+  await page.getByRole('button',{name:'Registrar cobrança',exact:true}).click();
+  const chargeTitle='Cobranca navegador '+Date.now();
+  await page.getByLabel('Descrição',{exact:true}).fill(chargeTitle);
+  await page.getByLabel('Valor (R$)',{exact:true}).fill('125,00');
+  await page.getByRole('dialog').getByRole('button',{name:'Registrar cobrança',exact:true}).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+  const storedCharge=await ok(service.from('cobrancas_links').select('id,valor_centavos,created_by,url,pagamento_id').eq('descricao',chargeTitle).single());chargeIds.push(storedCharge.id);
+  assert.equal(storedCharge.valor_centavos,12500);assert.equal(storedCharge.created_by,uid);assert.equal(storedCharge.url,null);assert.equal(storedCharge.pagamento_id,null);
+  await expect(page.getByText(chargeTitle,{exact:true})).toBeVisible();
+  passed.push('Financeiro: paginação, cobrança interna persistida, repetição concorrente idempotente, validações e bloqueio de gravação direta');
   fs.mkdirSync('docs/colaborador-funcional',{recursive:true});fs.writeFileSync('docs/colaborador-funcional/testes-local.json',JSON.stringify({executadoEm:new Date().toISOString(),passed},null,2));
 } catch(e) {
   if(page){fs.mkdirSync('logs',{recursive:true});fs.writeFileSync('logs/colaborador-failure.txt',await page.locator('body').innerText().catch(()=>String(e)));}throw e;
 } finally {
   await browser?.close();
+  if(chargeIds.length)await ok(service.from('cobrancas_links').delete().in('id',chargeIds));
+  if(conversationIds.length)await ok(service.from('conversations').delete().in('id',conversationIds));
   if(refundIds.length){await ok(service.from('pacientes_auditoria').delete().in('payload->>reembolso_id',refundIds));await ok(service.from('reembolsos').delete().in('id',refundIds));}
   if(paymentId)await ok(service.from('pagamentos').delete().eq('id',paymentId));
   if(historyPayments.length)await ok(service.from('pagamentos').delete().in('id',historyPayments));

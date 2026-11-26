@@ -29,6 +29,8 @@
     "colaborador_alterar_consulta",
     "colaborador_criar_agendamento",
     "colaborador_dashboard",
+    "colaborador_supervisao",
+    "colaborador_registrar_cobranca",
     "colaborador_listar_pacientes",
     "colaborador_atualizar",
     "colaborador_permissoes_lote",

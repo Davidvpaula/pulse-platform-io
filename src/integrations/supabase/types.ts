@@ -10509,6 +10509,8 @@ export type Database = {
       }
     }
     Functions: {
+      colaborador_supervisao: { Args: { _inicio: string; _fim: string; _pagina?: number }; Returns: Json }
+      colaborador_registrar_cobranca: { Args: { _id: string; _descricao: string; _valor_centavos: number; _vencimento?: string | null; _paciente_id?: string | null; _observacao?: string | null }; Returns: string }
       paciente_historico_pagina: { Args: { _paciente_id: string; _area: string; _pagina?: number }; Returns: Json }
       paciente_solicitar_reembolso: { Args: { _paciente_id: string; _pagamento_id: string; _tipo: "total" | "parcial"; _valor_centavos: number | null; _motivo: string }; Returns: string }
       paciente_reembolsos_recentes: { Args: { _paciente_id: string }; Returns: Json }

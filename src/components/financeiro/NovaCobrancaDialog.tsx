@@ -1,104 +1,73 @@
-import { useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
-import { validarCobranca } from "@/lib/validation/cobranca";
+import { useEffect, useState, useId } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { supabase } from '@/integrations/supabase/client';
+import { usePermission } from '@/lib/permissions/usePermission';
+import { useSession } from '@/lib/session';
+import { toast } from 'sonner';
+import { validarCobranca } from '@/lib/validation/cobranca';
 
-type PacienteOpt = { id: string; nome_completo: string };
-type EmpresaOpt = { id: string; razao_social: string; nome_fantasia: string | null };
-
-interface NovaCobrancaDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onCreated: () => void;
-  title?: string;
-}
-
-export function NovaCobrancaDialog({ open, onOpenChange, onCreated, title = "Nova cobrança" }: NovaCobrancaDialogProps) {
-  const [descricao, setDescricao] = useState("");
-  const [valor, setValor] = useState("");
-  const [vencimento, setVencimento] = useState("");
-  const [pacienteId, setPacienteId] = useState("");
-  const [empresaId, setEmpresaId] = useState("");
-  const [observacao, setObservacao] = useState("");
-  const [pacientes, setPacientes] = useState<PacienteOpt[]>([]);
-  const [empresas, setEmpresas] = useState<EmpresaOpt[]>([]);
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setDescricao(""); setValor(""); setVencimento(""); setPacienteId(""); setEmpresaId(""); setObservacao("");
-
-    if (!pacientes.length) {
-      supabase.from("pacientes").select("id,nome_completo").order("nome_completo").limit(500)
-        .then(({ data }) => setPacientes((data as PacienteOpt[]) || []));
-    }
-    if (!empresas.length) {
-      supabase.from("empresas").select("id,razao_social,nome_fantasia").order("razao_social").limit(500)
-        .then(({ data }) => setEmpresas((data as EmpresaOpt[]) || []));
-    }
-  }, [open]);
-
+interface Props { open: boolean; onOpenChange: (open: boolean) => void; onCreated: () => void; title?: string }
+export function NovaCobrancaDialog({ open, onOpenChange, onCreated, title = 'Registrar cobrança interna' }: Props) {
+  const { session } = useSession();
+  const { has } = usePermission(['financeiro.ver','financeiro.cobrar','pacientes.ver']);
+  const formId = useId();
+  const [descricao,setDescricao] = useState('');
+  const [valor,setValor] = useState('');
+  const [vencimento,setVencimento] = useState('');
+  const [pacienteId,setPacienteId] = useState('');
+  const [observacao,setObservacao] = useState('');
+  const [busca,setBusca] = useState('');
+  const [termo,setTermo] = useState('');
+  const [requestId,setRequestId] = useState(() => crypto.randomUUID());
+  const [submitting,setSubmitting] = useState(false);
+  useEffect(() => { if(open) { setDescricao('');setValor('');setVencimento('');setPacienteId('');setObservacao('');setBusca('');setRequestId(crypto.randomUUID()); } },[open]);
+  useEffect(() => { const timer = setTimeout(()=>setTermo(busca.trim()),250); return ()=>clearTimeout(timer); },[busca]);
+  const patients = useQuery({
+    queryKey:['cobranca-pacientes',session?.user.id,termo,has('pacientes.ver')],
+    enabled:open && !!session && has('pacientes.ver'),
+    queryFn:async ({signal}) => {
+      const {data,error}=await supabase.rpc('colaborador_listar_pacientes',{_busca:termo,_offset:0}).abortSignal(signal);
+      if(error)throw error;return data as unknown as {total:number;pacientes:{id:string;nome_completo:string}[]};
+    },retry:false,
+  });
   async function criar() {
-    const r = validarCobranca({ descricao, valor, vencimento, observacao, paciente_id: pacienteId, empresa_id: empresaId });
-    if (r.ok === false) { toast.error(r.erro); return; }
+    if(submitting || !has('financeiro.ver') || !has('financeiro.cobrar')) return;
+    const result=validarCobranca({descricao,valor,vencimento,observacao,paciente_id:pacienteId,empresa_id:''});
+    if(result.ok === false){toast.error(result.erro);return;}
     setSubmitting(true);
     try {
-      const { error } = await supabase.from("cobrancas_links").insert({
-        descricao: descricao.trim(),
-        valor_centavos: r.valor_centavos,
-        vencimento: vencimento || null,
-        paciente_id: pacienteId || null,
-        observacao: observacao?.trim() || null,
-        status: "ativo",
-      } as any);
-      if (error) throw error;
-      toast.success("Cobrança criada");
-      onOpenChange(false);
-      onCreated();
-    } catch (e: any) {
-      toast.error(e.message || "Erro ao criar cobrança");
-    } finally {
-      setSubmitting(false);
-    }
+      const {error}=await supabase.rpc('colaborador_registrar_cobranca',{
+        _id:requestId,_descricao:descricao.trim(),_valor_centavos:result.valor_centavos,_vencimento:vencimento || null,
+        _paciente_id:pacienteId || null,_observacao:observacao.trim() || null,
+      });
+      if(error)throw error;
+      toast.success('Cobrança registrada');onOpenChange(false);onCreated();
+    }catch(error){toast.error((error as {message?:string})?.message || 'Não foi possível registrar a cobrança.');}
+    finally{setSubmitting(false);}
   }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div><Label>Descrição</Label><Input value={descricao} onChange={e => setDescricao(e.target.value)} placeholder="Ex.: Consulta avulsa" /></div>
-          <div className="grid grid-cols-2 gap-2">
-            <div><Label>Valor (R$)</Label><Input value={valor} onChange={e => setValor(e.target.value)} placeholder="0,00" /></div>
-            <div><Label>Vencimento</Label><Input type="date" min={new Date().toISOString().slice(0, 10)} value={vencimento} onChange={e => setVencimento(e.target.value)} /></div>
-          </div>
-          <div>
-            <Label>Paciente (opcional)</Label>
-            <Select value={pacienteId} onValueChange={setPacienteId}>
-              <SelectTrigger><SelectValue placeholder="Selecione um paciente" /></SelectTrigger>
-              <SelectContent>{pacientes.map(p => <SelectItem key={p.id} value={p.id}>{p.nome_completo}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div>
-            <Label>Empresa (opcional)</Label>
-            <Select value={empresaId} onValueChange={setEmpresaId}>
-              <SelectTrigger><SelectValue placeholder="Selecione uma empresa" /></SelectTrigger>
-              <SelectContent>{empresas.map(e => <SelectItem key={e.id} value={e.id}>{e.nome_fantasia || e.razao_social}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-          <div><Label>Observação</Label><Textarea value={observacao} onChange={e => setObservacao(e.target.value)} /></div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-          <Button onClick={criar} disabled={submitting}>{submitting ? "Criando..." : "Criar cobrança"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
+  return <Dialog open={open} onOpenChange={value=>{if(!submitting)onOpenChange(value);}}><DialogContent>
+    <DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>Registro interno, sem envio de mensagens, checkout ou confirmação de pagamento.</DialogDescription></DialogHeader>
+    <form id={formId} className="space-y-3" onSubmit={event=>{event.preventDefault();void criar();}}>
+      <label className="block">Descrição<Input required maxLength={200} value={descricao} onChange={e=>setDescricao(e.target.value)} /></label>
+      <label className="block">Valor (R$)<Input required inputMode="decimal" placeholder="150,00" value={valor} onChange={e=>setValor(e.target.value)} /></label>
+      <label className="block">Vencimento<Input type="date" value={vencimento} onChange={e=>setVencimento(e.target.value)} /></label>
+      {has('pacientes.ver') && <div className="space-y-2">
+        <label className="block">Buscar paciente<Input value={busca} maxLength={200} onChange={e=>{setBusca(e.target.value);setPacienteId('');}} /></label>
+        {patients.isError ? <div role="alert">Falha ao buscar pacientes. <Button type="button" variant="outline" onClick={()=>void patients.refetch()}>Tentar novamente</Button></div> :
+          <label className="block">Paciente (opcional)<select className="w-full rounded border bg-background p-2" value={pacienteId} onChange={e=>setPacienteId(e.target.value)}>
+            <option value="">Sem vínculo com paciente</option>
+            {patients.data?.pacientes.map(p=><option key={p.id} value={p.id}>{p.nome_completo || p.id}</option>)}
+          </select></label>}
+        <p className="text-xs text-muted-foreground">Busca em todos os cadastros; até 50 resultados por busca.</p>
+      </div>}
+      <label className="block">Observação<Textarea maxLength={500} value={observacao} onChange={e=>setObservacao(e.target.value)} /></label>
+    </form>
+    <DialogFooter><Button type="button" variant="outline" disabled={submitting} onClick={()=>onOpenChange(false)}>Cancelar</Button>
+      <Button form={formId} type="submit" disabled={submitting || !has('financeiro.ver') || !has('financeiro.cobrar')}>{submitting?'Registrando…':'Registrar cobrança'}</Button>
+    </DialogFooter>
+  </DialogContent></Dialog>;
 }

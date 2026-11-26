@@ -1,5 +1,5 @@
 {
-  "executadoEm": "2026-10-29T12:25:35.845Z",
+  "executadoEm": "2026-10-29T12:37:17.686Z",
   "passed": [
     "Sem permissões: central sem dados, leituras diretas negadas; paciente não chama a central",
     "Agenda: total acima de 50, paginação, identidade ocultada sem pacientes.ver e ação não autorizada negada",
@@ -17,6 +17,8 @@
     "Navegador: paginação financeira preserva a aba e encerra na terceira página",
     "Falha de carga exibe erro explícito e permite recuperar a lista sem perder o filtro",
     "Navegador: busca de pacientes, próxima página e filtro de conta suspensa",
-    "Tarefas: criação e avanço persistem após recarga, isolamento por proprietário e transferência não autorizada negada"
+    "Tarefas: criação e avanço persistem após recarga, isolamento por proprietário e transferência não autorizada negada",
+    "Supervisão: permissão exigida e contadores refletem conversas atribuídas, encerradas e sem responsável",
+    "Financeiro: paginação, cobrança interna persistida, repetição concorrente idempotente, validações e bloqueio de gravação direta"
   ]
 }

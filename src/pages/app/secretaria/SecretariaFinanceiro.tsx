@@ -1,141 +1,59 @@
-import { useEffect, useState, useCallback } from "react";
-import { Link2, RefreshCw, Loader2 } from "lucide-react";
-import { PageHeader } from "@/components/PageHeader";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
-import { brl } from "@/lib/relatorios/utils";
-import { NovaCobrancaDialog } from "@/components/financeiro/NovaCobrancaDialog";
-
-const fmt = (s?: string | null) => s ? new Date(s).toLocaleString("pt-BR") : "—";
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { PageHeader } from '@/components/PageHeader';
+import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { supabase } from '@/integrations/supabase/client';
+import { usePermission } from '@/lib/permissions/usePermission';
+import { useSession } from '@/lib/session';
+import { brl } from '@/lib/relatorios/utils';
+import { NovaCobrancaDialog } from '@/components/financeiro/NovaCobrancaDialog';
+const fmt = (value: string | null) => value ? new Date(value).toLocaleString('pt-BR') : '—';
+const dateOnly = (value: string | null) => value ? value.split('-').reverse().join('/') : '—';
 
 export default function SecretariaFinanceiro() {
-  const [pagamentos, setPagamentos] = useState<any[]>([]);
-  const [links, setLinks] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [podeCobrar, setPodeCobrar] = useState(false);
-  const [podeVer, setPodeVer] = useState(false);
-
-  const [novaOpen, setNovaOpen] = useState(false);
-
-  const checarPermissoes = useCallback(async () => {
-    const { data: u } = await supabase.auth.getUser();
-    if (!u.user) return;
-    const [{ data: p1 }, { data: p2 }] = await Promise.all([
-      supabase.rpc("has_permission" as any, { _user_id: u.user.id, _key: "financeiro.ver" }),
-      supabase.rpc("has_permission" as any, { _user_id: u.user.id, _key: "financeiro.cobrar" }),
-    ]);
-    setPodeVer(!!p1);
-    setPodeCobrar(!!p2);
-  }, []);
-
-  const carregar = useCallback(async () => {
-    setLoading(true);
-    try {
-      const { data: p } = await supabase.from("pagamentos").select("*").order("created_at", { ascending: false }).limit(100);
-      setPagamentos(p || []);
-      const { data: l } = await supabase.from("cobrancas_links").select("*").order("created_at", { ascending: false }).limit(100);
-      setLinks(l || []);
-    } catch (e: any) { toast.error(e.message || "Erro ao carregar"); }
-    finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { checarPermissoes(); carregar(); }, [checarPermissoes, carregar]);
-
-
-  if (!podeVer && !podeCobrar) {
-    return (
-      <div className="space-y-6">
-        <PageHeader title="Financeiro" description="Cobranças e pagamentos" />
-        <div className="rounded-lg border bg-card p-8 text-center text-muted-foreground">
-          Você não tem permissão financeira atribuída. Solicite ao administrador as permissões <code>financeiro.ver</code> ou <code>financeiro.cobrar</code>.
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      <PageHeader title="Financeiro" description="Pagamentos pendentes e cobranças" />
-
-      <div className="flex justify-between items-center">
-        <Button variant="outline" size="sm" onClick={carregar} disabled={loading}>
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}Atualizar
-        </Button>
-        {podeCobrar && <Button size="sm" onClick={() => setNovaOpen(true)}><Link2 className="h-4 w-4 mr-2" />Nova cobrança</Button>}
-      </div>
-
-      <Tabs defaultValue="pagamentos">
-        <TabsList>
-          <TabsTrigger value="pagamentos">Pagamentos</TabsTrigger>
-          <TabsTrigger value="links">Cobranças / Links</TabsTrigger>
-        </TabsList>
-        <TabsContent value="pagamentos">
-          <div className="rounded-lg border overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/40"><tr><th className="text-left p-2">Valor</th><th className="text-left p-2">Status</th><th className="text-left p-2">Forma</th><th className="text-left p-2">Pago em</th><th className="text-left p-2">Criado em</th></tr></thead>
-              <tbody>
-                {loading ? (
-                  Array.from({ length: 5 }).map((_, i) => (
-                    <tr key={i} className="border-t">
-                      {[1,2,3,4,5].map(j => <td key={j} className="p-2"><Skeleton className="h-4 w-full" /></td>)}
-                    </tr>
-                  ))
-                ) : pagamentos.length === 0 ? (
-                  <tr><td colSpan={5} className="p-4 text-center text-muted-foreground">Nenhum pagamento</td></tr>
-                ) : (
-                  pagamentos.map(p => (
-                    <tr key={p.id} className="border-t">
-                      <td className="p-2">{brl(p.valor_bruto_centavos || p.valor_centavos)}</td>
-                      <td className="p-2"><Badge variant="outline">{p.status}</Badge></td>
-                      <td className="p-2">{p.metodo || p.forma || "—"}</td>
-                      <td className="p-2">{fmt(p.data_pagamento || p.paid_at)}</td>
-                      <td className="p-2">{fmt(p.created_at)}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </TabsContent>
-        <TabsContent value="links">
-          <div className="rounded-lg border overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/40"><tr><th className="text-left p-2">Descrição</th><th className="text-left p-2">Valor</th><th className="text-left p-2">Vencimento</th><th className="text-left p-2">Status</th><th className="text-left p-2">Criado em</th></tr></thead>
-              <tbody>
-                {loading ? (
-                  Array.from({ length: 5 }).map((_, i) => (
-                    <tr key={i} className="border-t">
-                      {[1,2,3,4,5].map(j => <td key={j} className="p-2"><Skeleton className="h-4 w-full" /></td>)}
-                    </tr>
-                  ))
-                ) : links.length === 0 ? (
-                  <tr><td colSpan={5} className="p-4 text-center text-muted-foreground">Nenhuma cobrança</td></tr>
-                ) : (
-                  links.map(l => (
-                    <tr key={l.id} className="border-t">
-                      <td className="p-2">{l.descricao}</td>
-                      <td className="p-2">{brl(l.valor_centavos)}</td>
-                      <td className="p-2">{l.vencimento || "—"}</td>
-                      <td className="p-2"><Badge variant="outline">{l.status}</Badge></td>
-                      <td className="p-2">{fmt(l.created_at)}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </TabsContent>
-      </Tabs>
-
-      <NovaCobrancaDialog
-        open={novaOpen}
-        onOpenChange={setNovaOpen}
-        onCreated={carregar}
-      />
-    </div>
-  );
+  const { session } = useSession();
+  const { has, loading: permissionLoading } = usePermission(['financeiro.ver','financeiro.cobrar']);
+  const [area, setArea] = useState('pagamentos');
+  const [page, setPage] = useState(0);
+  const [open, setOpen] = useState(false);
+  const query = useQuery({
+    queryKey: ['financeiro-colaborador',session?.user.id,area,page,has('financeiro.ver')],
+    enabled: !!session && !permissionLoading && has('financeiro.ver'),
+    queryFn: async ({ signal }) => {
+      const request = area === 'pagamentos'
+        ? supabase.from('pagamentos').select('id,valor_centavos,status,metodo,paid_at,created_at',{count:'exact'})
+        : supabase.from('cobrancas_links').select('id,descricao,valor_centavos,vencimento,status,created_at',{count:'exact'});
+      const { data, count, error } = await request.order('created_at',{ascending:false}).order('id').range(page*50,page*50+49).abortSignal(signal);
+      if (error) throw error; return { rows: data ?? [], total: count ?? 0 };
+    }, retry:false,
+  });
+  const rows = has('financeiro.ver') && !query.isError ? query.data?.rows ?? [] : [];
+  return <div className="space-y-6">
+    <PageHeader title="Financeiro" description="Histórico de pagamentos e registros internos de cobrança." actions={<div className="flex gap-2">
+      <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>Atualizar</Button>
+      {has('financeiro.cobrar') && <Button onClick={() => setOpen(true)}>Registrar cobrança</Button>}
+    </div>} />
+    <Tabs value={area} onValueChange={value => { setArea(value); setPage(0); }}>
+      <TabsList><TabsTrigger value="pagamentos">Pagamentos</TabsTrigger><TabsTrigger value="links">Cobranças registradas</TabsTrigger></TabsList>
+      {['pagamentos','links'].map(tab => <TabsContent key={tab} value={tab}>
+        {query.isError ? <div role="alert">Não foi possível carregar o financeiro. <Button onClick={() => void query.refetch()}>Tentar novamente</Button></div> : query.isPending ? <p>Carregando…</p> :
+          <div className="rounded-lg border overflow-x-auto"><table className="w-full text-sm">
+            <thead><tr>{(area==='pagamentos'?['Valor','Status','Forma','Pago em','Criado em']:['Descrição','Valor','Vencimento','Status','Criado em']).map(label=><th key={label} className="p-3 text-left">{label}</th>)}</tr></thead>
+            <tbody>{rows.map(row => <tr key={row.id} className="border-t">
+              {'descricao' in row ? <><td className="p-3">{row.descricao}</td><td className="p-3">{brl(row.valor_centavos)}</td><td className="p-3">{dateOnly(row.vencimento)}</td><td className="p-3">{row.status}</td></> :
+                <><td className="p-3">{brl(row.valor_centavos)}</td><td className="p-3">{row.status}</td><td className="p-3">{row.metodo}</td><td className="p-3">{fmt(row.paid_at)}</td></>}
+              <td className="p-3">{fmt(row.created_at)}</td>
+            </tr>)}</tbody>
+          </table>{!rows.length && <p className="p-4">Nenhum registro nesta página.</p>}</div>}
+      </TabsContent>)}
+    </Tabs>
+    <nav aria-label="Paginação financeira" className="flex flex-wrap items-center gap-3">
+      <Button variant="outline" disabled={!page || query.isFetching} onClick={() => setPage(p=>p-1)}>Anterior</Button>
+      <span>{query.data?.total ?? 0} registros · Página {page+1}</span>
+      <Button variant="outline" disabled={query.isFetching || (page+1)*50 >= (query.data?.total ?? 0)} onClick={() => setPage(p=>p+1)}>Próxima</Button>
+    </nav>
+    <p className="text-sm text-muted-foreground">Registrar uma cobrança não gera checkout, não envia mensagens e não confirma pagamento.</p>
+    {has('financeiro.cobrar') && <NovaCobrancaDialog open={open} onOpenChange={setOpen} onCreated={() => { setArea('links'); setPage(0); void query.refetch(); }} title="Registrar cobrança interna" />}
+  </div>;
 }

@@ -1,74 +1,55 @@
-import { Users, Activity, ListTodo, TrendingUp, Phone, Calendar } from "lucide-react";
-import { PageHeader } from "@/components/PageHeader";
-import { StatCard } from "@/components/StatCard";
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Users, Activity, ListTodo, RefreshCw } from 'lucide-react';
+import { PageHeader } from '@/components/PageHeader';
+import { StatCard } from '@/components/StatCard';
+import { Button } from '@/components/ui/button';
+import { supabase } from '@/integrations/supabase/client';
+import { useSession } from '@/lib/session';
+import { usePermission } from '@/lib/permissions/usePermission';
 
-const equipe = [
-  { nome: "Juliana Reis", funcao: "Secretária", atend: 38, pend: 2, status: "online" },
-  { nome: "Ana Lima", funcao: "Secretária", atend: 24, pend: 5, status: "online" },
-  { nome: "Mateus Silva", funcao: "Atendimento", atend: 41, pend: 1, status: "ausente" },
-  { nome: "Paula Cardoso", funcao: "Atendimento", atend: 19, pend: 3, status: "online" },
-];
-
+type Overview = { total: number; online: number; pendentes: number; encerradas: number; sem_responsavel: number;
+  equipe: { id: string; nome_completo: string; funcao_interna: string; status_conta: string; presenca: string; pendentes: number; encerradas: number }[] };
 export default function SupervisorDashboard() {
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Visão da supervisão"
-        description="Monitore atendimento, fila e desempenho operacional em tempo real."
-      />
-
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Atendimentos hoje" value="142" icon={Activity} trend={{ value: "+12%", positive: true }} />
-        <StatCard label="Tempo médio" value="3min42" icon={Phone} trend={{ value: "-18s", positive: true }} />
-        <StatCard label="Tarefas pendentes" value="11" icon={ListTodo} hint="3 atrasadas" />
-        <StatCard label="Equipe online" value="6 / 8" icon={Users} hint="2 ausentes" />
+  const { session } = useSession();
+  const { has, loading } = usePermission('supervisor.fila_geral');
+  const [page, setPage] = useState(0);
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => { const timer = setInterval(() => setClock(new Date()), 30000); return () => clearInterval(timer); }, []);
+  const inicio = new Date(clock.getFullYear(),clock.getMonth(),clock.getDate()).toISOString();
+  const fim = new Date(clock.getFullYear(),clock.getMonth(),clock.getDate()+1).toISOString();
+  const query = useQuery({
+    queryKey: ['supervisao',session?.user.id,inicio,page,has('supervisor.fila_geral')],
+    enabled: !!session && !loading && has('supervisor.fila_geral'),
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('colaborador_supervisao',{ _inicio:inicio,_fim:fim,_pagina:page }).abortSignal(signal);
+      if (error) throw error; return data as unknown as Overview;
+    }, refetchInterval:30000, retry:false,
+  });
+  const data = has('supervisor.fila_geral') && !query.isError ? query.data : undefined;
+  return <div className="space-y-6">
+    <PageHeader title="Visão da supervisão" description="Equipe cadastrada e conversas atribuídas. Atualização a cada 30 segundos." actions={<Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}><RefreshCw className="mr-2 h-4 w-4" />Atualizar</Button>} />
+    {query.isError ? <div role="alert">Não foi possível carregar a supervisão. <Button onClick={() => void query.refetch()}>Tentar novamente</Button></div> : !data ? <p>Carregando supervisão…</p> : <>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Encerradas hoje" value={String(data.encerradas)} icon={Activity} hint="Conversas da equipe atual" />
+        <StatCard label="Conversas pendentes" value={String(data.pendentes)} icon={ListTodo} hint="Atribuídas à equipe" />
+        <StatCard label="Sem responsável" value={String(data.sem_responsavel)} icon={ListTodo} hint="Conversas ainda abertas" />
+        <StatCard label="Equipe online" value={String(data.online)} icon={Users} hint="Presença registrada nos últimos 90 segundos" />
       </div>
-
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="card-elevated p-6 lg:col-span-2">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-lg font-semibold">Equipe operacional</h3>
-            <span className="text-xs text-muted-foreground">Atualizado agora</span>
-          </div>
-          <table className="mt-4 w-full text-sm">
-            <thead className="text-xs uppercase tracking-wider text-muted-foreground">
-              <tr><th className="text-left py-2">Pessoa</th><th className="text-left">Função</th><th className="text-left">Atendimentos</th><th className="text-left">Pendências</th><th className="text-left">Status</th></tr>
-            </thead>
-            <tbody>
-              {equipe.map(p => (
-                <tr key={p.nome} className="border-t border-border">
-                  <td className="py-2.5 font-medium">{p.nome}</td>
-                  <td className="text-muted-foreground">{p.funcao}</td>
-                  <td>{p.atend}</td>
-                  <td>{p.pend}</td>
-                  <td>
-                    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                      p.status === "online" ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"
-                    }`}>
-                      <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                      {p.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="card-elevated p-6">
-          <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-primary" />
-            <h3 className="font-display text-lg font-semibold">Indicadores</h3>
-          </div>
-          <ul className="mt-4 space-y-3 text-sm">
-            <li className="flex justify-between"><span className="text-muted-foreground">Taxa confirmação</span><strong>92%</strong></li>
-            <li className="flex justify-between"><span className="text-muted-foreground">No-show</span><strong>4.1%</strong></li>
-            <li className="flex justify-between"><span className="text-muted-foreground">SLA &lt; 5min</span><strong className="text-success">88%</strong></li>
-            <li className="flex justify-between"><span className="text-muted-foreground">Cancelamentos</span><strong>3.2%</strong></li>
-            <li className="flex justify-between"><span className="text-muted-foreground">Reagendamentos</span><strong>11</strong></li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  );
+      <div className="card-elevated overflow-x-auto p-4"><table className="w-full text-sm">
+        <thead><tr>{['Pessoa','Função','Conta','Presença','Encerradas hoje','Pendentes'].map(label => <th key={label} className="p-2 text-left">{label}</th>)}</tr></thead>
+        <tbody>{data.equipe.map(person => <tr key={person.id} className="border-t">
+          <td className="p-2">{person.nome_completo}</td><td className="p-2">{person.funcao_interna}</td>
+          <td className="p-2">{person.status_conta}</td><td className="p-2">{person.presenca}</td>
+          <td className="p-2">{person.encerradas}</td><td className="p-2">{person.pendentes}</td>
+        </tr>)}</tbody>
+      </table>{!data.equipe.length && <p className="p-4">Nenhum colaborador nesta página.</p>}</div>
+      <p className="text-sm text-muted-foreground">Indicadores usam o responsável atual de cada conversa. “Offline” inclui ausência de sinal recente; não representa suspensão da conta.</p>
+      <nav aria-label="Paginação da equipe" className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" disabled={!page} onClick={() => setPage(p => p-1)}>Anterior</Button>
+        <span>{data.total} colaboradores · Página {page+1}</span>
+        <Button variant="outline" disabled={(page+1)*50>=data.total} onClick={() => setPage(p => p+1)}>Próxima</Button>
+      </nav>
+    </>}
+  </div>;
 }
